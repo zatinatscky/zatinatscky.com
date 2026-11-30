@@ -148,6 +148,36 @@ sudo systemctl start fng-sync.service     # разовый прогон сейч
 journalctl -u fng-sync.service -n 50      # лог последнего запуска
 ```
 
+### Алерт о золотых слитках (goldcenter.am)
+
+`gold/goldcenter.py` раз в день берёт золотые слитки в наличии с
+https://goldcenter.am/bullion и шлёт их списком в приватный Telegram-канал тем
+же ботом (`TELEGRAM_BOT_TOKEN`). Скрипт работает на системном Python хоста —
+без Docker и БД, поэтому после `git pull` ничего пересобирать не нужно.
+
+В `.env` нужен id канала (бот — администратор канала):
+
+```bash
+GOLD_CHANNEL_ID=-100…
+```
+
+Таймер (каждый день в 12:00 по Москве):
+
+```bash
+sudo cp deploy/gold-alert.service deploy/gold-alert.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now gold-alert.timer
+```
+
+Проверка:
+
+```bash
+python3 gold/goldcenter.py --dry-run      # текст алерта, без отправки
+systemctl list-timers gold-alert.timer    # когда следующий запуск
+sudo systemctl start gold-alert.service   # отправить алерт сейчас
+journalctl -u gold-alert.service -n 30    # лог последнего запуска
+```
+
 ---
 
 ## 6. Бэкапы БД
@@ -309,6 +339,7 @@ docker compose exec -T web python -m telegram_feed.publish
 | `web` не стартует | `.env` заполнен? `docker compose config` без ошибок? |
 | Долгий первый старт | Нормально: грузится история F&G + BTC (несколько минут) |
 | Синк индексов идёт долго | Нормально: полный проход ~4 минуты (пагинация Binance, чанки Deribit). В `fng-sync.service` под это поднят `TimeoutStartSec=1800` |
+| Алерт о слитках не пришёл | `journalctl -u gold-alert.service -n 30`. `chat not found` — неверный `GOLD_CHANNEL_ID` или бот не админ канала; `нет JSON-LD ItemList` — goldcenter.am поменял разметку, нужен фикс разбора в `gold/goldcenter.py` |
 
 ---
 
@@ -320,5 +351,6 @@ docker compose exec -T web python -m telegram_feed.publish
 - [ ] DNS `ivan` → `13.140.157.222` (A), старый CNAME удалён
 - [ ] `https://ivan.zatinatscky.com/` и `/fng/` открываются по HTTPS
 - [ ] `fng-sync.timer` включён (`systemctl list-timers`)
+- [ ] `gold-alert.timer` включён, в `.env` есть `GOLD_CHANNEL_ID`
 - [ ] Индексы прогружены (`docker compose exec -T web python -m indices.sync --report` — все строки `OK`)
 - [ ] Бэкап работает (`./deploy/backup.sh`), добавлен в cron

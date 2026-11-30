@@ -1,0 +1,13 @@
+# systemd-таймер: каждый день в 12:00 по Москве запускает gold-alert.service
+# (золотые слитки в наличии на goldcenter.am → Telegram-канал).
+# Часовой пояс указан явно: сервер живёт по Europe/Berlin.
+# Persistent=true — если сервер был выключен, алерт уйдёт после включения.
+[Unit]
+Description=Daily Gold Center bullion alert
+
+[Timer]
+OnCalendar=*-*-* 12:00:00 Europe/Moscow
+Persistent=true
+
+[Install]
+WantedBy=timers.target

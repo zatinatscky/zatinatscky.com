@@ -1,0 +1,19 @@
+# systemd-сервис: разовая отправка алерта о золотых слитках goldcenter.am
+# в Telegram-канал (вызывается таймером gold-alert.timer).
+# Установка: см. DEPLOY_VPS.md (копировать в /etc/systemd/system/).
+#
+# Скрипт работает на системном Python хоста — без Docker и БД, поэтому от
+# docker.service не зависит. Токен бота и id канала — из корневого .env.
+[Unit]
+Description=Gold Center bullion alert to Telegram
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ivan
+WorkingDirectory=/home/ivan/zatinatscky
+# TELEGRAM_BOT_TOKEN и GOLD_CHANNEL_ID; systemd читает файл до смены
+# пользователя, так что права 600 на .env ему не мешают.
+EnvironmentFile=/home/ivan/zatinatscky/.env
+ExecStart=/usr/bin/python3 /home/ivan/zatinatscky/gold/goldcenter.py

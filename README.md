@@ -1,11 +1,12 @@
 # zatinatscky.com — монорепозиторий IVAN + hiphop
 
-Два продукта в одном git-репозитории и на одном VPS:
+Продукты в одном git-репозитории и на одном VPS:
 
 ```
 zatinatscky/
   ivan/     # визитка zatinatscky.com + IVAN Terminal + дашборды
   hiphop/   # rhyme_analyzer (hiphop.zatinatscky.com)
+  gold/     # ежедневный Telegram-алерт о золотых слитках goldcenter.am
 ```
 
 - **`zatinatscky.com`** — статичный сайт-визитка (консалтинг, RU/EN).
@@ -29,7 +30,7 @@ zatinatscky/
 | **gunicorn** | WSGI-сервер в продакшене |
 | **Docker + Docker Compose** | Сборка и оркестрация сервисов `web` / `db` / `caddy` |
 | **Caddy** | Реверс-прокси + автоматический HTTPS (Let's Encrypt) |
-| **systemd timers** | Ежедневная синхронизация данных и бэкапы БД |
+| **systemd timers** | Ежедневная синхронизация данных, алерт о золотых слитках и бэкапы БД |
 | **requests** | Загрузка данных из внешних источников (FRED, Binance, Deribit, ЕЦБ и др.) |
 
 ### Логические блоки
@@ -42,7 +43,8 @@ zatinatscky/
 - **UI терминала `ivan/ivan/`** — Index Terminal: `home.html`, `/i/<id>`, `js/`, `css/terminal.css`.
 - **Статичный сайт** — `ivan/index.html`, `about.html`, `articles.html`, `products.html`, `en/`, `css/`.
 - **hiphop `hiphop/`** — FastAPI `rhyme_analyzer` + `web/` (форма разбора рифм).
-- **Деплой** — корневые `docker-compose.yml`, `Caddyfile`, `deploy/` (синк IVAN и бэкап). Образы собираются из `ivan/` и `hiphop/`.
+- **Gold alert `gold/`** — `goldcenter.py`: раз в день берёт золотые слитки в наличии с goldcenter.am (JSON-LD каталог витрины) и шлёт список в приватный Telegram-канал — вес по убыванию, цена за грамм по возрастанию, у каждого слитка ссылка. Без страниц на сайте и без БД: только стандартная библиотека Python, запуск systemd-таймером на хосте.
+- **Деплой** — корневые `docker-compose.yml`, `Caddyfile`, `deploy/` (синк IVAN, алерт gold и бэкап). Образы собираются из `ivan/` и `hiphop/`.
 - **SEO** — мета-теги, Open Graph, JSON-LD, `robots.txt`, `sitemap.xml`.
 
 ### Запуск
