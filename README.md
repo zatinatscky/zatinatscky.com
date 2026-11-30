@@ -86,7 +86,7 @@ China PMI, ifo, NY Fed GSCPI), EURO STOXX 50 / золото / BCOM (единст
 | CBOE (`VIX_History.csv`) | резерв для `vix` |
 | Alternative.me | `fng` |
 | Deribit DVOL | `bvol` |
-| bitcoin-data.com | `nupl`, `mvrv` |
+| Coin Metrics Community | `nupl`, `mvrv` (из рыночной капитализации и MVRV) |
 | Binance Futures | `funding` |
 | CNN Business | `cnnfng` |
 | Binance + CoinGecko | `altseason` (доля топ-50, обогнавших BTC за 90 дней) |
@@ -95,8 +95,13 @@ China PMI, ifo, NY Fed GSCPI), EURO STOXX 50 / золото / BCOM (единст
 
 Особенности источников, из-за которых пришлось развести настройки: **FRED
 подвешивает соединение на браузерном User-Agent** и требует утилитного, а **Yahoo
-и CNN — наоборот**, без браузерного отвечают 403 / «You're a bot». bitcoin-data.com
-и Yahoo лимитируют частоту, поэтому у них троттлинг между запросами.
+и CNN — наоборот**, без браузерного отвечают 403 / «You're a bot».
+
+Готовые NUPL и MVRV Z-Score с bitcoin-data.com не используются: с сентября 2026
+бесплатный тариф отдаёт их с задержкой в 7 дней. Оба индекса считаются из дневных
+рядов Coin Metrics (рыночная капитализация и MVRV), задержка — одни сутки. У
+blockchain.info для `ssr` берётся окно в два года: на более длинных окнах API
+прореживает ряд до ~1500 точек, и последние дни выпадают.
 
 **Схема БД.** Таблицы `index_meta` (описания + результат последней синхронизации) и
 `index_observation` (`index_id`, `date_utc`, `value`, `volume`). Ряды приводятся к

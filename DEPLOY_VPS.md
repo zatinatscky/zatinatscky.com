@@ -308,7 +308,7 @@ docker compose exec -T web python -m telegram_feed.publish
 | `git pull` → `Your local changes would be overwritten` | Обычно это следы старого `chmod +x`: git считает смену прав модификацией файла. Лечится один раз — `git config core.fileMode false && git checkout -- deploy/`, дальше `git pull`. Сбрасывать файлы по одному не надо: `chmod` делался сразу для `fng-sync.sh` и `backup.sh`, и пул упрётся во второй файл. Проверить, что других правок нет: `git status --porcelain` |
 | `web` не стартует | `.env` заполнен? `docker compose config` без ошибок? |
 | Долгий первый старт | Нормально: грузится история F&G + BTC (несколько минут) |
-| Синк индексов идёт долго | Нормально: полный проход ~4 минуты (пагинация Binance, чанки Deribit, троттлинг bitcoin-data). В `fng-sync.service` под это поднят `TimeoutStartSec=1800` |
+| Синк индексов идёт долго | Нормально: полный проход ~4 минуты (пагинация Binance, чанки Deribit). В `fng-sync.service` под это поднят `TimeoutStartSec=1800` |
 
 ---
 

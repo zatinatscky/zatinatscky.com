@@ -184,8 +184,8 @@ SPECS: tuple[IndexSpec, ...] = (
         name="Net Unrealized P/L",
         domain="Crypto",
         sub="On-chain",
-        source="bitcoin-data.com",
-        url="https://bitcoin-data.com/",
+        source="Coin Metrics",
+        url="https://charts.coinmetrics.io/crypto-data/",
         dec=2,
         measures=(
             "Whether Bitcoin holders in aggregate are sitting on an unrealised profit or an "
@@ -209,8 +209,7 @@ SPECS: tuple[IndexSpec, ...] = (
             "ranges. A steady climb through the middle of the range is consistent with an "
             "intact uptrend."
         ),
-        fetcher="bitcoin_data",
-        params={"path": "nupl", "value_key": "nupl"},
+        fetcher="coinmetrics_nupl",
         volume_market=BTC_SPOT,
     ),
     IndexSpec(
@@ -288,8 +287,8 @@ SPECS: tuple[IndexSpec, ...] = (
         name="MVRV Z-Score",
         domain="Crypto",
         sub="On-chain",
-        source="bitcoin-data.com",
-        url="https://bitcoin-data.com/",
+        source="Coin Metrics",
+        url="https://charts.coinmetrics.io/crypto-data/",
         dec=2,
         measures=(
             "How far Bitcoin's price sits above or below the aggregate on-chain cost basis, "
@@ -313,8 +312,7 @@ SPECS: tuple[IndexSpec, ...] = (
             "the extremes the score is best used to gauge where in a cycle the market sits, "
             "not to time entries."
         ),
-        fetcher="bitcoin_data",
-        params={"path": "mvrv-zscore", "value_key": "mvrvZscore"},
+        fetcher="coinmetrics_mvrv_zscore",
         volume_market=BTC_SPOT,
     ),
     # ------------------------------------------------------------- Equities

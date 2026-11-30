@@ -1,14 +1,17 @@
 """
 blockchain.info — дневная эмиссия Bitcoin (число монет в обращении).
 
-    GET https://api.blockchain.info/charts/total-bitcoins?timespan=5years&format=json
+    GET https://api.blockchain.info/charts/total-bitcoins?timespan=2years&format=json
 
-Бесплатно, без ключа, дневное разрешение (~1500 точек за 5 лет, около 50 КБ).
+Бесплатно, без ключа, около 50 КБ.
+
+Любой ответ API прореживает примерно до 1500 точек. На окне в два года это
+несколько точек в сутки, а на окне длиннее часть дней выпадает и последний день
+ряда отстаёт от реального на несколько суток. Двух лет хватает расчёту SSR: ему
+нужен год плюс месяц запаса (sources/computed.py).
 
 Нужно для расчёта капитализации BTC: капитализация = цена × эмиссия. Цена берётся
-из дневных свечей Binance (sources/binance.py). Такая пара источников надёжнее,
-чем готовая капитализация с bitcoin-data.com: тот же хост уже отдаёт NUPL и MVRV,
-и третий тяжёлый запрос за прогон упирается в его лимиты.
+из дневных свечей Binance (sources/binance.py).
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ _log = logging.getLogger(__name__)
 TOTAL_BITCOINS_URL = "https://api.blockchain.info/charts/total-bitcoins"
 
 
-def circulating_supply(timespan: str = "5years") -> dict[str, float]:
+def circulating_supply(timespan: str = "2years") -> dict[str, float]:
     """Число BTC в обращении по дням как {день UTC: supply}."""
     payload = get_json(
         TOTAL_BITCOINS_URL,

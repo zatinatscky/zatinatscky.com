@@ -21,10 +21,10 @@ from typing import Callable
 
 from . import (
     alternative_me,
-    bitcoindata,
     binance,
     cboe,
     cnn,
+    coinmetrics,
     computed,
     deribit,
     ecb,
@@ -59,13 +59,15 @@ FETCHERS: dict[str, Fetcher] = {
     "alternative_me_fng": lambda: alternative_me.fetch_series(),
     "fred": _fred_series,
     "deribit_dvol": lambda currency="BTC": deribit.fetch_series(currency),
-    "bitcoin_data": lambda path, value_key: bitcoindata.fetch_series(path, value_key),
     "binance_funding": lambda symbol="BTCUSDT": binance.fetch_funding_rate(symbol),
     "cnn_fng": lambda: cnn.fetch_series(),
     # Расчётные индексы: формула открыта, входные данные бесплатны и дневные.
     "dxy_from_ecb": lambda: ecb.fetch_dxy(),
     "stablecoin_supply_ratio": lambda: computed.stablecoin_supply_ratio(),
     "altseason": lambda: computed.altseason_index(),
+    # NUPL и MVRV Z-Score — из рыночной капитализации и MVRV Coin Metrics.
+    "coinmetrics_nupl": lambda: coinmetrics.nupl(),
+    "coinmetrics_mvrv_zscore": lambda: coinmetrics.mvrv_zscore(),
 }
 
 

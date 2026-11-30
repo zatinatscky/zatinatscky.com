@@ -9,5 +9,5 @@ Requires=docker.service
 Type=oneshot
 ExecStart=/home/ivan/zatinatscky/deploy/fng-sync.sh
 # Полный проход по всем источникам занимает несколько минут (пагинация Binance,
-# чанки Deribit, троттлинг bitcoin-data). Дефолтные 90 секунд его обрубают.
+# чанки Deribit). Дефолтные 90 секунд его обрубают.
 TimeoutStartSec=1800

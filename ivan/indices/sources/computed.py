@@ -59,9 +59,6 @@ def stablecoin_supply_ratio(days: int = 365) -> list[Point]:
     Числитель собирается из двух надёжных бесплатных источников: цена BTC — из
     дневных свечей Binance, число монет в обращении — из blockchain.info.
     Знаменатель — совокупное предложение USD-стейблкоинов из DefiLlama.
-
-    Готовая капитализация с bitcoin-data.com не используется: с того же хоста за
-    прогон уже забираются NUPL и MVRV, и третий тяжёлый запрос упирается в лимит.
     """
     supply = blockchain_info.circulating_supply()
     stable = defillama.stablecoin_supply()
