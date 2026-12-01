@@ -11,7 +11,9 @@ Pamp на 100 г).
 В алерт попадают золотые слитки весом от 20 г в наличии; порядок — вес по
 убыванию, внутри одного веса цена за грамм по возрастанию. Монеты и серебро не
 берём: у монет своя проба и нумизматическая наценка, у серебра цена за грамм в
-десятки раз ниже — в общей сортировке они только мешают.
+десятки раз ниже — в общей сортировке они только мешают. У слитка рубли стоят
+в скобках рядом с долларами. В подписи — итог по всем слиткам поста: общий вес,
+сумма в долларах и в рублях.
 
 Цены — в долларах (как на сайте) и в рублях по официальному курсу ЦБ РФ на
 день алерта. В шапке — биржевая цена золота за грамм на момент алерта, чтобы
@@ -498,6 +500,11 @@ def _rub(value: float) -> str:
     return f"{_number(value, 0)}{NBSP}₽"
 
 
+def _with_rub(dollars: str, rubles: float | None) -> str:
+    """«12 835 $ (1 057 209 ₽)»; без курса ЦБ скобки не добавляем."""
+    return dollars if rubles is None else f"{dollars} ({_rub(rubles)})"
+
+
 def _clock(moment: datetime, now: datetime) -> str:
     """Время по Москве; дата — только если не сегодня (в выходные котировка пятничная)."""
     local = moment.astimezone(DISPLAY_TZ)
@@ -560,20 +567,37 @@ def price_marks(bars: list[Bar], previous: dict[str, tuple[float, float]]) -> di
 
 
 def _bar_line(bar: Bar, mark: str | None, usd_rub: float | None) -> str:
-    """Слиток в две строки, название — ссылка на товар:
+    """Слиток в две строки, название — ссылка на товар. Рубли — в скобках:
 
-    • Pamp 100 — 12 845 $ · 1 058 032 ₽
-       128,45 $/г · 10 580 ₽/г · 📉 подешевел на 10 $
+    • Pamp 100 — 12 845 $ (1 058 032 ₽)
+       128,45 $/г (10 580 ₽/г) · 📉 подешевел на 10 $
     """
     link = f'<a href="{html.escape(bar.url)}">{html.escape(bar.name, quote=False)}</a>'
     price = _money(bar.price, bar.currency, _decimals(bar.price))
     per_gram = f"{_money(bar.price_per_gram, bar.currency, 2)}/г"
     # Рубли — по курсу ЦБ и только для долларовых цен (других на витрине нет).
+    # У цены за грамм «/г» остаётся и у рублей в скобках: «128,35 $/г (10 572 ₽/г)».
     if usd_rub and bar.currency == "USD":
-        price += f" · {_rub(bar.price * usd_rub)}"
-        per_gram += f" · {_rub(bar.price_per_gram * usd_rub)}/г"
+        price = _with_rub(price, bar.price * usd_rub)
+        per_gram = f"{per_gram} ({_rub(bar.price_per_gram * usd_rub)}/г)"
     details = f"{per_gram} · {mark}" if mark else per_gram
     return f"• {link} — {price}\n{INDENT}{details}"
+
+
+def _totals_line(bars: list[Bar], usd_rub: float | None) -> str:
+    """Итог всех слитков поста: вес, доллары и рубли в скобках.
+
+    «Итого: 514,4 г — 66 715 $ (5 495 291 ₽)». Сумма в деньгах — по ценам
+    витрины, а не сложением уже округлённых строк, поэтому на рубль-другой
+    может разойтись с суммой рублей в строках. Считаем её, только когда все
+    цены долларовые: иначе доллары и рубли были бы суммой не всего списка.
+    """
+    grams = sum(bar.grams for bar in bars)
+    line = f"Итого: {_weight(grams)}"
+    if bars and all(bar.currency == "USD" for bar in bars):
+        usd = sum(bar.price for bar in bars)
+        line += f" — {_with_rub(_money(usd, 'USD', _decimals(usd)), usd * usd_rub if usd_rub else None)}"
+    return line
 
 
 def _visible_len(text: str) -> int:
@@ -594,11 +618,18 @@ def build_messages(
     baseline — прошлая дата журнала, с которой сравниваются цены (None — журнал
     только начат), marks — пометки из price_marks, market — биржа и курс для шапки.
     """
-    footer = (
-        f'→ <a href="{CATALOG_URL}">Весь каталог на goldcenter.am</a>\n'
-        "——\n"
-        f"IVAN · Gold Center · {_day(now)} {now.year}, {now:%H:%M} МСК"
-    )
+    # Подпись: итог по слиткам поста (его нет, если витрина пустая), ссылка на
+    # каталог и время. Итог в том же блоке, что и подпись, чтобы при разбиении
+    # длинного алерта он остался в последнем сообщении.
+    footer_lines = []
+    if bars:
+        footer_lines.append(_totals_line(bars, market.usd_rub))
+    footer_lines += [
+        f'→ <a href="{CATALOG_URL}">Весь каталог на goldcenter.am</a>',
+        "——",
+        f"IVAN · Gold Center · {_day(now)} {now.year}, {now:%H:%M} МСК",
+    ]
+    footer = "\n".join(footer_lines)
     market_block = "\n".join(_market_lines(market, now))
     if not bars:
         return [f"🥇 <b>Золотых слитков от {_weight(MIN_GRAMS)} в наличии нет</b>\n\n{market_block}\n\n{footer}"]
