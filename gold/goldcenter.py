@@ -13,12 +13,21 @@ Pamp на 100 г).
 берём: у монет своя проба и нумизматическая наценка, у серебра цена за грамм в
 десятки раз ниже — в общей сортировке они только мешают.
 
+Цены — в долларах (как на сайте) и в рублях по официальному курсу ЦБ РФ на
+день алерта. В шапке — биржевая цена золота за грамм на момент алерта, чтобы
+глазами оценить премию слитка к бирже: спот XAU/USD из публичной ленты
+котировок Swissquote (середина между bid и ask). Свой спот GoldCenter отдаёт
+только через закрытый API по ключу, поэтому рядом показываем то, что сайт
+публикует открыто: цену магазина за грамм золота 999.9 в Ереване (покупка /
+продажа) с главной страницы. Сбой любого из этих источников алерт не
+останавливает — пропадает только соответствующая строка.
+
 Журнал цен — SQLite-файл ``gold/data/goldcenter.sqlite3`` (путь можно
 переопределить через ``GOLD_DB_PATH``): на каждую дату обновления в нём лежат
-слитки от 20 г с ценами. Алерт сравнивает витрину с прошлой датой журнала и
-помечает слитки: «подешевел» / «подорожал» (на сколько) или «новый».
+слитки от 20 г с ценами в долларах. Алерт сравнивает витрину с прошлой датой
+журнала и помечает слитки: «подешевел» / «подорожал» (на сколько) или «новый».
 
-Скрипт обходится стандартной библиотекой (urllib, sqlite3): systemd-таймер
+Скрипт обходится стандартной библиотекой (urllib, sqlite3, xml): systemd-таймер
 запускает его прямо на хосте (``deploy/gold-alert.timer``), без отдельного
 образа и контейнера БД. Окружение — из корневого ``.env``:
 ``TELEGRAM_BOT_TOKEN`` (тот же бот, что у IVAN) и ``GOLD_CHANNEL_ID``
@@ -40,15 +49,17 @@ import logging
 import os
 import re
 import sqlite3
+import statistics
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
 _log = logging.getLogger("gold.goldcenter")
@@ -64,6 +75,22 @@ TELEGRAM_API = "https://api.telegram.org"
 # Слитки легче этого веса не попадают ни в алерт, ни в журнал.
 MIN_GRAMS = 20.0
 
+# --- Рынок: биржа, курс ЦБ, цена GoldCenter ---------------------------------
+
+# Публичная лента котировок Swissquote: bid/ask спота XAU/USD по профилям спреда.
+SPOT_URL = "https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD"
+# Официальные курсы ЦБ РФ (XML в windows-1251) и запасное зеркало в JSON.
+# Зеркало отдаёт последний опубликованный курс: в 12:00 МСК это курс на сегодня
+# (курс на завтра ЦБ публикует после обеда).
+CBR_DAILY_URL = "https://www.cbr.ru/scripts/XML_daily.asp"
+CBR_MIRROR_URL = "https://www.cbr-xml-daily.ru/daily_json.js"
+# Главная GoldCenter: в данных страницы лежат цены магазина за грамм по пробам.
+HOME_URL = "https://goldcenter.am/"
+# Плоские JSON-объекты с ценой по пробе в RSC-данных Next.js на главной;
+# объект лежит внутри JS-строки, поэтому кавычки в нём экранированы (\").
+LOCAL_PRICE_RE = re.compile(r'\{[^{}]*\\"purity\\"[^{}]*\}')
+TROY_OUNCE_GRAMS = 31.1034768
+
 # --- Оформление сообщения ---------------------------------------------------
 
 # Время в подписи и даты журнала — московские, как и расписание в
@@ -73,6 +100,8 @@ DISPLAY_TZ = ZoneInfo("Europe/Moscow")
 MESSAGE_LIMIT = 3800
 # Неразрывный пробел: Telegram не перенесёт строку посреди «12 895 $».
 NBSP = "\u00a0"
+# Отступ второй строки слитка (цена за грамм) — под названием, а не под точкой.
+INDENT = NBSP * 3
 CURRENCY_SIGNS = {"USD": "$", "AMD": "֏", "RUB": "₽", "EUR": "€"}
 MONTHS_RU = (
     "января", "февраля", "марта", "апреля", "мая", "июня",
@@ -81,7 +110,7 @@ MONTHS_RU = (
 
 # Единицы веса schema.org (коды UN/CEFACT) → граммы. Сейчас сайт отдаёт только
 # GRM; килограммы и тройские унции — на случай, если появятся крупные слитки.
-GRAMS_PER_UNIT = {"GRM": 1.0, "KGM": 1000.0, "APZ": 31.1034768}
+GRAMS_PER_UNIT = {"GRM": 1.0, "KGM": 1000.0, "APZ": TROY_OUNCE_GRAMS}
 
 # Блоки <script type="application/ld+json"> (с любыми другими атрибутами).
 LD_JSON_RE = re.compile(
@@ -128,6 +157,35 @@ class Bar:
         return self.price / self.grams
 
 
+@dataclass(frozen=True)
+class Spot:
+    """Биржевая (спотовая) цена золота XAU/USD."""
+
+    usd_per_oz: float
+    quoted_at: datetime  # время котировки, UTC
+
+    @property
+    def usd_per_gram(self) -> float:
+        return self.usd_per_oz / TROY_OUNCE_GRAMS
+
+
+@dataclass(frozen=True)
+class LocalPrice:
+    """Цена GoldCenter за грамм золота 999.9 в Ереване, $."""
+
+    buy: float   # магазин покупает
+    sell: float  # магазин продаёт
+
+
+@dataclass(frozen=True)
+class Market:
+    """Рыночные данные для шапки алерта; источник, который не ответил, — None."""
+
+    spot: Spot | None
+    usd_rub: float | None  # официальный курс ЦБ РФ, ₽ за $
+    local: LocalPrice | None
+
+
 # --- HTTP -------------------------------------------------------------------
 
 
@@ -159,10 +217,14 @@ def _http(request: urllib.request.Request, *, idempotent: bool, attempts: int = 
     raise AssertionError("unreachable")
 
 
+def _get(url: str) -> bytes:
+    """GET с нашим User-Agent и повторами."""
+    return _http(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), idempotent=True)
+
+
 def fetch_catalog_page() -> str:
     """HTML витрины слитков."""
-    request = urllib.request.Request(CATALOG_URL, headers={"User-Agent": USER_AGENT})
-    return _http(request, idempotent=True).decode("utf-8", errors="replace")
+    return _get(CATALOG_URL).decode("utf-8", errors="replace")
 
 
 # --- Разбор каталога --------------------------------------------------------
@@ -243,6 +305,89 @@ def gold_bars_in_stock(products: list[dict[str, Any]]) -> list[Bar]:
     # Вес по убыванию, затем цена за грамм по возрастанию; название — для стабильного порядка.
     bars.sort(key=lambda bar: (-bar.grams, bar.price_per_gram, bar.name))
     return bars
+
+
+# --- Рынок: биржа, курс ЦБ, цена GoldCenter ---------------------------------
+
+
+def fetch_spot() -> Spot:
+    """Спот XAU/USD: медиана середин bid/ask по всем профилям ленты Swissquote."""
+    feed = json.loads(_get(SPOT_URL))
+    mids: list[float] = []
+    stamps: list[int] = []
+    for platform in feed:
+        for quote in platform.get("spreadProfilePrices") or []:
+            bid, ask = float(quote["bid"]), float(quote["ask"])
+            if 0 < bid <= ask:
+                mids.append((bid + ask) / 2)
+        if platform.get("ts"):
+            stamps.append(int(platform["ts"]))
+    if not mids or not stamps:
+        raise RuntimeError("лента Swissquote не отдала котировку XAU/USD")
+    spot = Spot(
+        usd_per_oz=statistics.median(mids),
+        quoted_at=datetime.fromtimestamp(max(stamps) / 1000, timezone.utc),
+    )
+    # Защита от мусора в ленте: цена унции вне разумных пределов — не котировка.
+    if not 100 < spot.usd_per_oz < 100_000:
+        raise RuntimeError(f"подозрительная котировка XAU/USD: {spot.usd_per_oz}")
+    return spot
+
+
+def _cbr_usd_rub(day: date) -> float:
+    """Курс доллара из XML ЦБ РФ на дату (в XML десятичная запятая и номинал)."""
+    root = ET.fromstring(_get(f"{CBR_DAILY_URL}?date_req={day:%d/%m/%Y}"))
+    for valute in root.iter("Valute"):
+        if valute.findtext("CharCode") == "USD":
+            value = float((valute.findtext("Value") or "").replace(",", "."))
+            return value / int(valute.findtext("Nominal") or 1)
+    raise RuntimeError("в ответе ЦБ нет доллара")
+
+
+def fetch_usd_rub(day: date) -> float:
+    """Официальный курс ЦБ РФ (₽ за $), действующий в day; при сбое cbr.ru — зеркало."""
+    try:
+        rate = _cbr_usd_rub(day)
+    except Exception as exc:  # блокировка, HTML вместо XML, нет доллара в ответе
+        _log.warning("cbr.ru не отдал курс (%s), беру зеркало cbr-xml-daily.ru", exc)
+        usd = json.loads(_get(CBR_MIRROR_URL))["Valute"]["USD"]
+        rate = float(usd["Value"]) / int(usd["Nominal"])
+    if not 1 < rate < 1000:
+        raise RuntimeError(f"подозрительный курс USD/RUB: {rate}")
+    return rate
+
+
+def fetch_local_price() -> LocalPrice:
+    """Цена GoldCenter за грамм золота 999.9 в Ереване из данных главной страницы."""
+    page = _get(HOME_URL).decode("utf-8", errors="replace")
+    for chunk in LOCAL_PRICE_RE.findall(page):
+        try:
+            item = json.loads(chunk.replace('\\"', '"'))
+        except ValueError:
+            continue
+        if (item.get("city"), item.get("metal"), item.get("purity")) == ("Yerevan", "gold", "999.9"):
+            return LocalPrice(buy=float(item["buy_price"]), sell=float(item["sell_price"]))
+    raise RuntimeError("на главной goldcenter.am нет цены золота 999.9 для Еревана")
+
+
+def fetch_market(day: date) -> Market:
+    """Биржа, курс ЦБ и цена GoldCenter для шапки.
+
+    Это дополнение к списку слитков, поэтому сбой источника не валит алерт:
+    вместо данных — None, а в сообщении не будет соответствующей строки.
+    """
+    def safely(what: str, load: Callable[[], Any]) -> Any:
+        try:
+            return load()
+        except Exception as exc:
+            _log.warning("%s: нет данных (%s)", what, exc)
+            return None
+
+    return Market(
+        spot=safely("спот XAU/USD", fetch_spot),
+        usd_rub=safely("курс ЦБ", lambda: fetch_usd_rub(day)),
+        local=safely("цена GoldCenter 999.9", fetch_local_price),
+    )
 
 
 # --- Журнал цен (SQLite) ----------------------------------------------------
@@ -348,6 +493,51 @@ def _day(value: date) -> str:
     return f"{value.day} {MONTHS_RU[value.month - 1]}"
 
 
+def _rub(value: float) -> str:
+    """1058042.3 → «1 058 042 ₽» (рубли без копеек)."""
+    return f"{_number(value, 0)}{NBSP}₽"
+
+
+def _clock(moment: datetime, now: datetime) -> str:
+    """Время по Москве; дата — только если не сегодня (в выходные котировка пятничная)."""
+    local = moment.astimezone(DISPLAY_TZ)
+    if local.date() == now.date():
+        return f"{local:%H:%M} МСК"
+    return f"{_day(local)}, {local:%H:%M} МСК"
+
+
+def _market_lines(market: Market, now: datetime) -> list[str]:
+    """Строки шапки: биржевая цена грамма, цена GoldCenter 999.9 и курс ЦБ."""
+    lines: list[str] = []
+    spot, rate = market.spot, market.usd_rub
+
+    # Биржа — главный ориентир для премии слитка, поэтому жирным.
+    if spot is None:
+        lines.append("📊 Биржа: котировка спота сейчас недоступна")
+    else:
+        per_gram = f"{_money(spot.usd_per_gram, 'USD', 2)}/г"
+        if rate:
+            per_gram += f" · {_rub(spot.usd_per_gram * rate)}/г"
+        lines.append(f"📊 <b>Биржа: {per_gram}</b>")
+        lines.append(
+            f"<i>спот XAU/USD {_money(spot.usd_per_oz, 'USD', 2)} за унцию · "
+            f"Swissquote, {_clock(spot.quoted_at, now)}</i>"
+        )
+
+    # Цена самого магазина за грамм 999.9 — та, что в таблице на главной goldcenter.am.
+    if market.local is not None:
+        lines.append(
+            f"🏪 GoldCenter, золото 999.9: продажа {_money(market.local.sell, 'USD', 2)}/г"
+            f" · покупка {_money(market.local.buy, 'USD', 2)}/г"
+        )
+
+    if rate:
+        lines.append(f"💱 Курс ЦБ на {_day(now)}: {_number(rate, 2)}{NBSP}₽ за $")
+    else:
+        lines.append("💱 Курс ЦБ недоступен — цены только в $")
+    return lines
+
+
 def price_marks(bars: list[Bar], previous: dict[str, tuple[float, float]]) -> dict[str, str]:
     """Пометки к строкам слитков относительно прошлой даты журнала: url → текст.
 
@@ -369,14 +559,21 @@ def price_marks(bars: list[Bar], previous: dict[str, tuple[float, float]]) -> di
     return marks
 
 
-def _bar_line(bar: Bar, mark: str | None) -> str:
-    """«• Pamp 100 — 12 895 $ · 128,95 $/г · 📉 подешевел на 10 $», название — ссылка."""
+def _bar_line(bar: Bar, mark: str | None, usd_rub: float | None) -> str:
+    """Слиток в две строки, название — ссылка на товар:
+
+    • Pamp 100 — 12 845 $ · 1 058 032 ₽
+       128,45 $/г · 10 580 ₽/г · 📉 подешевел на 10 $
+    """
     link = f'<a href="{html.escape(bar.url)}">{html.escape(bar.name, quote=False)}</a>'
-    line = (
-        f"• {link} — {_money(bar.price, bar.currency, _decimals(bar.price))}"
-        f" · {_money(bar.price_per_gram, bar.currency, 2)}/г"
-    )
-    return f"{line} · {mark}" if mark else line
+    price = _money(bar.price, bar.currency, _decimals(bar.price))
+    per_gram = f"{_money(bar.price_per_gram, bar.currency, 2)}/г"
+    # Рубли — по курсу ЦБ и только для долларовых цен (других на витрине нет).
+    if usd_rub and bar.currency == "USD":
+        price += f" · {_rub(bar.price * usd_rub)}"
+        per_gram += f" · {_rub(bar.price_per_gram * usd_rub)}/г"
+    details = f"{per_gram} · {mark}" if mark else per_gram
+    return f"• {link} — {price}\n{INDENT}{details}"
 
 
 def _visible_len(text: str) -> int:
@@ -385,32 +582,42 @@ def _visible_len(text: str) -> int:
 
 
 def build_messages(
-    bars: list[Bar], now: datetime, *, baseline: date | None, marks: dict[str, str]
+    bars: list[Bar],
+    now: datetime,
+    *,
+    baseline: date | None,
+    marks: dict[str, str],
+    market: Market,
 ) -> list[str]:
     """Алерт в HTML-разметке Telegram; если не влезает в лимит — несколько сообщений.
 
     baseline — прошлая дата журнала, с которой сравниваются цены (None — журнал
-    только начат), marks — пометки из price_marks.
+    только начат), marks — пометки из price_marks, market — биржа и курс для шапки.
     """
     footer = (
         f'→ <a href="{CATALOG_URL}">Весь каталог на goldcenter.am</a>\n'
         "——\n"
         f"IVAN · Gold Center · {_day(now)} {now.year}, {now:%H:%M} МСК"
     )
+    market_block = "\n".join(_market_lines(market, now))
     if not bars:
-        return [f"🥇 <b>Золотых слитков от {_weight(MIN_GRAMS)} в наличии нет</b>\n\n{footer}"]
+        return [f"🥇 <b>Золотых слитков от {_weight(MIN_GRAMS)} в наличии нет</b>\n\n{market_block}\n\n{footer}"]
 
-    # Шапка: сколько слитков и с какой датой сравниваем цены.
+    # Шапка: сколько слитков, рынок (биржа, GoldCenter, курс) и с какой датой сравниваем цены.
     if baseline is None:
-        note = "Журнал цен начат сегодня: «подешевел», «подорожал» и «новый» появятся со следующего алерта."
+        note = "🗓 Журнал цен начат сегодня: «подешевел», «подорожал» и «новый» появятся со следующего алерта."
     else:
-        note = f"Изменения — по сравнению с {_day(baseline)}."
-    header = f"🥇 <b>Золотые слитки от {_weight(MIN_GRAMS)} в наличии · {len(bars)} шт.</b>\n{note}"
+        note = f"🗓 Изменения — по сравнению с {_day(baseline)}."
+    header = (
+        f"🥇 <b>Золотые слитки от {_weight(MIN_GRAMS)} в наличии · {len(bars)} шт.</b>\n\n"
+        f"{market_block}\n{note}"
+    )
 
     # Блоки по весу: заголовок «100 г», под ним слитки этого веса — список уже
     # отсортирован, поэтому groupby собирает каждый вес ровно в один блок.
     blocks = [
-        f"<b>{_weight(grams)}</b>\n" + "\n".join(_bar_line(bar, marks.get(bar.url)) for bar in group)
+        f"<b>{_weight(grams)}</b>\n"
+        + "\n".join(_bar_line(bar, marks.get(bar.url), market.usd_rub) for bar in group)
         for grams, group in itertools.groupby(bars, key=lambda bar: bar.grams)
     ]
 
@@ -485,20 +692,29 @@ def main(argv: list[str] | None = None) -> int:
         _log.info("товаров на витрине: %d, золотых слитков от %g г в наличии: %d",
                   len(products), MIN_GRAMS, len(bars))
 
-        # 2) Журнал: пометки считаем относительно прошлой даты; в --dry-run файл только читаем.
+        # 2) Рынок для шапки: биржа на этот момент, курс ЦБ на сегодня, цена GoldCenter 999.9.
         now = datetime.now(DISPLAY_TZ)
+        market = fetch_market(now.date())
+        _log.info(
+            "спот XAU/USD: %s $/oz, курс ЦБ: %s ₽/$, GoldCenter 999.9: %s",
+            f"{market.spot.usd_per_oz:.2f}" if market.spot else "нет",
+            f"{market.usd_rub:.4f}" if market.usd_rub else "нет",
+            f"{market.local.buy}/{market.local.sell} $/г" if market.local else "нет",
+        )
+
+        # 3) Журнал: пометки считаем относительно прошлой даты; в --dry-run файл только читаем.
         conn = open_journal(journal_path(), read_only=args.dry_run)
         baseline, previous = previous_snapshot(conn, now.date())
         marks = price_marks(bars, previous) if baseline else {}
-        messages = build_messages(bars, now, baseline=baseline, marks=marks)
+        messages = build_messages(bars, now, baseline=baseline, marks=marks, market=market)
 
-        # 3) Dry-run — печатаем как есть и выходим.
+        # 4) Dry-run — печатаем как есть и выходим.
         if args.dry_run:
             for number, text in enumerate(messages, start=1):
                 print(f"--- сообщение {number}/{len(messages)}, {_visible_len(text)} симв. ---\n{text}")
             return 0
 
-        # 4) Сначала журнал (что было на витрине — факт, даже если Telegram
+        # 5) Сначала журнал (что было на витрине — факт, даже если Telegram
         #    сейчас недоступен), затем отправка частей по порядку.
         save_snapshot(conn, now.date(), bars)
         _log.info("журнал %s: записано слитков за %s — %d", journal_path(), now.date(), len(bars))
