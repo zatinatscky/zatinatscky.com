@@ -16,6 +16,9 @@ hiphop/data/
 # Журнал разборов hiphop генерируется локально.
 hiphop/output/
 
+# Журнал цен алерта gold (SQLite) — живёт только на сервере.
+gold/data/
+
 # Черновики дневного Telegram-фида.
 ivan/telegram_feed/out/
 

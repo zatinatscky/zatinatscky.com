@@ -43,7 +43,7 @@ zatinatscky/
 - **UI терминала `ivan/ivan/`** — Index Terminal: `home.html`, `/i/<id>`, `js/`, `css/terminal.css`.
 - **Статичный сайт** — `ivan/index.html`, `about.html`, `articles.html`, `products.html`, `en/`, `css/`.
 - **hiphop `hiphop/`** — FastAPI `rhyme_analyzer` + `web/` (форма разбора рифм).
-- **Gold alert `gold/`** — `goldcenter.py`: раз в день берёт золотые слитки в наличии с goldcenter.am (JSON-LD каталог витрины) и шлёт список в приватный Telegram-канал — вес по убыванию, цена за грамм по возрастанию, у каждого слитка ссылка. Без страниц на сайте и без БД: только стандартная библиотека Python, запуск systemd-таймером на хосте.
+- **Gold alert `gold/`** — `goldcenter.py`: раз в день берёт золотые слитки от 20 г в наличии с goldcenter.am (JSON-LD каталог витрины) и шлёт список в приватный Telegram-канал — вес по убыванию, цена за грамм по возрастанию, у каждого слитка ссылка. Журнал цен по датам обновления — SQLite-файл `gold/data/goldcenter.sqlite3` на сервере; по нему алерт помечает слитки «подешевел», «подорожал» или «новый». Без страниц на сайте: только стандартная библиотека Python, запуск systemd-таймером на хосте.
 - **Деплой** — корневые `docker-compose.yml`, `Caddyfile`, `deploy/` (синк IVAN, алерт gold и бэкап). Образы собираются из `ivan/` и `hiphop/`.
 - **SEO** — мета-теги, Open Graph, JSON-LD, `robots.txt`, `sitemap.xml`.
 

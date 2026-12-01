@@ -150,10 +150,16 @@ journalctl -u fng-sync.service -n 50      # лог последнего запу
 
 ### Алерт о золотых слитках (goldcenter.am)
 
-`gold/goldcenter.py` раз в день берёт золотые слитки в наличии с
+`gold/goldcenter.py` раз в день берёт золотые слитки от 20 г в наличии с
 https://goldcenter.am/bullion и шлёт их списком в приватный Telegram-канал тем
 же ботом (`TELEGRAM_BOT_TOKEN`). Скрипт работает на системном Python хоста —
-без Docker и БД, поэтому после `git pull` ничего пересобирать не нужно.
+без Docker, поэтому после `git pull` ничего пересобирать не нужно.
+
+Журнал цен — SQLite-файл `gold/data/goldcenter.sqlite3` (в git не попадает,
+создаётся при первой отправке). На каждую дату обновления в нём лежат слитки
+от 20 г с ценами; алерт сравнивает витрину с прошлой датой журнала и помечает
+слитки «подешевел» / «подорожал» (на сколько) или «новый». Повторный запуск
+в тот же день перезаписывает день, сравнение по-прежнему идёт с прошлой датой.
 
 В `.env` нужен id канала (бот — администратор канала):
 
@@ -172,7 +178,8 @@ sudo systemctl enable --now gold-alert.timer
 Проверка:
 
 ```bash
-python3 gold/goldcenter.py --dry-run      # текст алерта, без отправки
+python3 gold/goldcenter.py --dry-run      # текст алерта: без отправки и без записи в журнал
+python3 gold/goldcenter.py --journal      # журнал цен за последние 14 дат
 systemctl list-timers gold-alert.timer    # когда следующий запуск
 sudo systemctl start gold-alert.service   # отправить алерт сейчас
 journalctl -u gold-alert.service -n 30    # лог последнего запуска
